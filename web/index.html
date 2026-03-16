@@ -1,0 +1,307 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>tcplife</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    font-family: 'Consolas', 'Monaco', monospace;
+    background: #0d1117;
+    color: #e6edf3;
+    min-height: 100vh;
+  }
+
+  header {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 16px 24px;
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+  }
+
+  header h1 { font-size: 1.1rem; color: #58a6ff; }
+
+  #status {
+    font-size: 0.75rem;
+    padding: 2px 8px;
+    border-radius: 12px;
+    background: #21262d;
+    color: #8b949e;
+  }
+  #status.connected { background: #1a4a1a; color: #3fb950; }
+  #status.error     { background: #4a1a1a; color: #f85149; }
+
+  .controls {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 24px;
+    background: #161b22;
+    border-bottom: 1px solid #30363d;
+  }
+
+  .controls input {
+    background: #21262d;
+    border: 1px solid #30363d;
+    color: #e6edf3;
+    padding: 5px 10px;
+    border-radius: 6px;
+    font-family: inherit;
+    font-size: 0.8rem;
+    width: 200px;
+  }
+  .controls input:focus { outline: none; border-color: #58a6ff; }
+
+  .controls label { font-size: 0.8rem; color: #8b949e; }
+
+  button {
+    background: #21262d;
+    border: 1px solid #30363d;
+    color: #e6edf3;
+    padding: 5px 14px;
+    border-radius: 6px;
+    cursor: pointer;
+    font-family: inherit;
+    font-size: 0.8rem;
+  }
+  button:hover { background: #30363d; }
+
+  #counter {
+    margin-left: auto;
+    font-size: 0.75rem;
+    color: #8b949e;
+  }
+
+  .table-wrap {
+    overflow-x: auto;
+    padding: 16px 24px;
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.82rem;
+  }
+
+  thead th {
+    text-align: left;
+    padding: 8px 12px;
+    color: #8b949e;
+    font-weight: 600;
+    border-bottom: 1px solid #30363d;
+    white-space: nowrap;
+    cursor: pointer;
+    user-select: none;
+  }
+  thead th:hover { color: #e6edf3; }
+  thead th.sorted { color: #58a6ff; }
+
+  tbody tr {
+    border-bottom: 1px solid #21262d;
+    animation: fadeIn 0.3s ease;
+  }
+  tbody tr:hover { background: #161b22; }
+
+  @keyframes fadeIn {
+    from { opacity: 0; background: #1a2332; }
+    to   { opacity: 1; }
+  }
+
+  td {
+    padding: 7px 12px;
+    white-space: nowrap;
+    color: #c9d1d9;
+  }
+
+  .pid   { color: #79c0ff; }
+  .comm  { color: #f0883e; font-weight: 600; }
+  .addr  { color: #a5d6ff; }
+  .port  { color: #8b949e; }
+  .bytes { color: #3fb950; }
+  .dur   { }
+  .dur.fast   { color: #3fb950; }
+  .dur.medium { color: #d29922; }
+  .dur.slow   { color: #f85149; }
+
+  .badge {
+    font-size: 0.65rem;
+    padding: 1px 5px;
+    border-radius: 4px;
+    font-weight: 700;
+  }
+  .badge.v4 { background: #1a3a5c; color: #58a6ff; }
+  .badge.v6 { background: #2a1a4a; color: #d2a8ff; }
+
+  .empty {
+    text-align: center;
+    padding: 60px;
+    color: #8b949e;
+    font-size: 0.9rem;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>tcplife</h1>
+  <span id="status">연결 중...</span>
+</header>
+
+<div class="controls">
+  <label>필터</label>
+  <input type="text" id="filter" placeholder="프로세스명, IP, 포트...">
+  <button id="pauseBtn">일시정지</button>
+  <button id="clearBtn">지우기</button>
+  <span id="counter">0 개</span>
+</div>
+
+<div class="table-wrap">
+  <table>
+    <thead>
+      <tr>
+        <th data-col="timestamp">시각</th>
+        <th data-col="pid">PID</th>
+        <th data-col="comm">프로세스</th>
+        <th data-col="family">IP</th>
+        <th data-col="saddr">로컬 주소</th>
+        <th data-col="daddr">원격 주소</th>
+        <th data-col="tx_bytes">TX</th>
+        <th data-col="rx_bytes">RX</th>
+        <th data-col="span_us">지속시간</th>
+      </tr>
+    </thead>
+    <tbody id="tbody"></tbody>
+  </table>
+  <div class="empty" id="empty">TCP 연결 종료 이벤트를 기다리는 중...</div>
+</div>
+
+<script>
+const MAX_ROWS = 500;
+let rows = [];
+let paused = false;
+let filterText = '';
+
+const tbody  = document.getElementById('tbody');
+const empty  = document.getElementById('empty');
+const counter = document.getElementById('counter');
+const status = document.getElementById('status');
+
+// SSE 연결
+function connect() {
+  const es = new EventSource('/api/events');
+
+  es.onopen = () => {
+    status.textContent = '연결됨';
+    status.className = 'connected';
+  };
+
+  es.onerror = () => {
+    status.textContent = '연결 끊김 - 재연결 중...';
+    status.className = 'error';
+  };
+
+  es.onmessage = (e) => {
+    const msg = JSON.parse(e.data);
+    if (msg.type !== 'event') return;
+    if (!paused) addRow(msg);
+  };
+}
+
+function fmtBytes(n) {
+  if (n === 0) return '0 B';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1) + ' KB';
+  return (n / 1024 / 1024).toFixed(1) + ' MB';
+}
+
+function fmtDuration(us) {
+  if (us < 1000) return us + ' µs';
+  if (us < 1000000) return (us / 1000).toFixed(1) + ' ms';
+  return (us / 1000000).toFixed(2) + ' s';
+}
+
+function durClass(us) {
+  if (us < 100000) return 'dur fast';       // < 100ms
+  if (us < 5000000) return 'dur medium';    // < 5s
+  return 'dur slow';
+}
+
+function fmtTime(ts) {
+  const d = new Date(ts);
+  return d.toLocaleTimeString('ko-KR', { hour12: false }) +
+    '.' + String(d.getMilliseconds()).padStart(3, '0');
+}
+
+function makeRow(ev) {
+  const tr = document.createElement('tr');
+  tr.dataset.raw = JSON.stringify(ev);
+
+  const family = ev.family === 4 ? 4 : 6;
+  const badgeClass = family === 4 ? 'badge v4' : 'badge v6';
+
+  tr.innerHTML = `
+    <td>${fmtTime(ev.timestamp)}</td>
+    <td class="pid">${ev.pid}</td>
+    <td class="comm">${ev.comm}</td>
+    <td><span class="${badgeClass}">IPv${family}</span></td>
+    <td class="addr">${ev.saddr}<span class="port">:${ev.sport}</span></td>
+    <td class="addr">${ev.daddr}<span class="port">:${ev.dport}</span></td>
+    <td class="bytes">${fmtBytes(ev.tx_bytes)}</td>
+    <td class="bytes">${fmtBytes(ev.rx_bytes)}</td>
+    <td class="${durClass(ev.span_us)}">${fmtDuration(ev.span_us)}</td>
+  `;
+  return tr;
+}
+
+function matchesFilter(ev) {
+  if (!filterText) return true;
+  const q = filterText.toLowerCase();
+  return ev.comm.toLowerCase().includes(q) ||
+    ev.saddr.includes(q) ||
+    ev.daddr.includes(q) ||
+    String(ev.sport).includes(q) ||
+    String(ev.dport).includes(q) ||
+    String(ev.pid).includes(q);
+}
+
+function addRow(ev) {
+  rows.unshift(ev);
+  if (rows.length > MAX_ROWS) rows.pop();
+  renderTable();
+}
+
+function renderTable() {
+  const filtered = rows.filter(matchesFilter);
+  empty.style.display = filtered.length ? 'none' : '';
+
+  // DOM 업데이트 (최대 표시 200개)
+  const visible = filtered.slice(0, 200);
+  tbody.innerHTML = '';
+  visible.forEach(ev => tbody.appendChild(makeRow(ev)));
+
+  counter.textContent = `${rows.length.toLocaleString()} 개`;
+}
+
+document.getElementById('pauseBtn').addEventListener('click', function() {
+  paused = !paused;
+  this.textContent = paused ? '재개' : '일시정지';
+});
+
+document.getElementById('clearBtn').addEventListener('click', () => {
+  rows = [];
+  renderTable();
+});
+
+document.getElementById('filter').addEventListener('input', function() {
+  filterText = this.value.trim();
+  renderTable();
+});
+
+connect();
+</script>
+</body>
+</html>
