@@ -240,7 +240,7 @@ function makeRow(ev) {
   const tr = document.createElement('tr');
   tr.dataset.raw = JSON.stringify(ev);
 
-  const family = ev.family === 4 ? 4 : 6;
+  const family = ev.family === 2 ? 4 : 6;
   const badgeClass = family === 4 ? 'badge v4' : 'badge v6';
 
   tr.innerHTML = `
