@@ -202,6 +202,8 @@ function connect() {
   es.onerror = () => {
     status.textContent = '연결 끊김 - 재연결 중...';
     status.className = 'error';
+    es.close();
+    setTimeout(connect, 2000);
   };
 
   es.onmessage = (e) => {

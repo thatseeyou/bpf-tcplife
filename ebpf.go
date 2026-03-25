@@ -32,12 +32,11 @@ type bpfEvent struct {
 	PID     uint32
 	Comm    [16]byte
 	Family  uint16
-	_       [2]byte // padding
 	SAddr   [16]byte
 	DAddr   [16]byte
 	SPort   uint16
 	DPort   uint16
-	_       [4]byte // padding
+	_       [6]byte // padding to align tx_bytes to 8
 	TxBytes uint64
 	RxBytes uint64
 	SpanUs  uint64
@@ -101,7 +100,10 @@ func runEBPF(out chan<- Event) error {
 			e.DAddr = net.IP(raw.DAddr[:16]).String()
 		}
 
-		out <- e
+		select {
+		case out <- e:
+		default: // 채널이 꽉 차면 이벤트 드롭 (ringbuf 블로킹 방지)
+		}
 	}
 }
 
@@ -112,12 +114,11 @@ func parseEvent(data []byte, e *bpfEvent) error {
 	e.PID = binary.LittleEndian.Uint32(data[0:4])
 	copy(e.Comm[:], data[4:20])
 	e.Family = binary.LittleEndian.Uint16(data[20:22])
-	// [22:24] padding
-	copy(e.SAddr[:], data[24:40])
-	copy(e.DAddr[:], data[40:56])
-	e.SPort = binary.LittleEndian.Uint16(data[56:58])
-	e.DPort = binary.LittleEndian.Uint16(data[58:60])
-	// [60:64] padding
+	copy(e.SAddr[:], data[22:38])
+	copy(e.DAddr[:], data[38:54])
+	e.SPort = binary.LittleEndian.Uint16(data[54:56])
+	e.DPort = binary.LittleEndian.Uint16(data[56:58])
+	// [58:64] padding
 	e.TxBytes = binary.LittleEndian.Uint64(data[64:72])
 	e.RxBytes = binary.LittleEndian.Uint64(data[72:80])
 	e.SpanUs = binary.LittleEndian.Uint64(data[80:88])

@@ -102,17 +102,17 @@ int tracepoint__sock__inet_sock_set_state(struct trace_event_raw_inet_sock_set_s
 
     e->pid     = infop->pid;
     e->family  = family;
-    e->sport   = bpf_ntohs(ctx->sport);
-    e->dport   = bpf_ntohs(ctx->dport);
+    e->sport   = ctx->sport;
+    e->dport   = ctx->dport;
     e->span_us = span_us;
     __builtin_memcpy(e->comm, infop->comm, sizeof(e->comm));
 
     if (family == AF_INET) {
-        bpf_probe_read_kernel(e->saddr, 4,  ctx->saddr);
-        bpf_probe_read_kernel(e->daddr, 4,  ctx->daddr);
+        bpf_probe_read_kernel(e->saddr, 4,  &ctx->saddr);
+        bpf_probe_read_kernel(e->daddr, 4,  &ctx->daddr);
     } else {
-        bpf_probe_read_kernel(e->saddr, 16, ctx->saddr_v6);
-        bpf_probe_read_kernel(e->daddr, 16, ctx->daddr_v6);
+        bpf_probe_read_kernel(e->saddr, 16, &ctx->saddr_v6);
+        bpf_probe_read_kernel(e->daddr, 16, &ctx->daddr_v6);
     }
 
     // 소켓에서 송수신 바이트 읽기 (CO-RE, tcp_sock으로 캐스팅)
